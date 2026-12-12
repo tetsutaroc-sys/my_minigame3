@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Tap Dash</title>
+  <title>Tap Dash DX</title>
   <style>
     * {
       box-sizing: border-box;
@@ -46,7 +46,7 @@
     const width = canvas.width;   // 400
     const height = canvas.height; // 500
 
-    const STORAGE_KEY = "tap_dash_high_score_v1";
+    const STORAGE_KEY = "tap_dash_dx_high_score_v1";
 
     function loadHighScore() {
       try {
@@ -64,20 +64,72 @@
       } catch (_) {}
     }
 
+    // Web Audio API で外部ファイルなしのピコ音を鳴らす
+    let audioCtx = null;
+    function ensureAudio() {
+      if (!audioCtx) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (AudioContextClass) {
+          audioCtx = new AudioContextClass();
+        }
+      }
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+    }
+
+    function playTone(freqStart, freqEnd, duration, type = "sine", gainPeak = 0.12) {
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqStart, now);
+      if (freqEnd !== null) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + duration);
+      }
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(gainPeak, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    }
+
+    function playJumpSound() {
+      playTone(320, 620, 0.11, "triangle", 0.11);
+    }
+
+    function playScoreSound() {
+      playTone(587.33, 880, 0.12, "sine", 0.11);
+    }
+
+    function playGameOverSound() {
+      playTone(260, 75, 0.28, "sawtooth", 0.13);
+    }
+
     // 物理・ゲーム設定
     const gravity = 0.42;
     const jumpVelocity = -7.2;
     const pipeWidth = 54;
-    const pipeGap = 128;
-    const pipeSpeed = 2.8;
-    const pipeSpawnInterval = 95; // フレーム間隔
+    const pipeGap = 140;
+    const basePipeSpeed = 2.7;
+    const maxPipeSpeed = 4.6;
+    const pipeSpawnInterval = 95;
 
     let score = 0;
     let highScore = loadHighScore();
     let isGameOver = false;
     let frameCount = 0;
+    let currentPipeSpeed = basePipeSpeed;
+    let shakeTime = 0;
+    let shakeMagnitude = 0;
 
-    // プレイヤーは中心座標 (x, y) と半径 r で管理
     const bird = {
       x: 105,
       y: 230,
@@ -86,40 +138,90 @@
     };
 
     const pipes = [];
+    const particles = [];
+
+    function spawnParticles(x, y, color, count, speedScale = 1) {
+      for (let i = 0; i < count; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = (1.2 + Math.random() * 3.2) * speedScale;
+        particles.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 0.8,
+          r: 2.5 + Math.random() * 3,
+          life: 1.0,
+          decay: 0.03 + Math.random() * 0.025,
+          color
+        });
+      }
+    }
+
+    function triggerShake(durationFrames = 14, magnitude = 7) {
+      shakeTime = durationFrames;
+      shakeMagnitude = magnitude;
+    }
+
+    function updatePipeSpeed() {
+      currentPipeSpeed = Math.min(maxPipeSpeed, basePipeSpeed + score * 0.06);
+    }
 
     function spawnPipe() {
-      const margin = 65;
+      const margin = 72;
       const minTop = margin;
       const maxTop = height - margin - pipeGap;
-      const topHeight = Math.floor(Math.random() * (maxTop - minTop + 1)) + minTop;
+      const baseTop = Math.floor(Math.random() * (maxTop - minTop + 1)) + minTop;
+
+      // スコア3以上で一部が上下にゆらゆら動く柱になる
+      const moving = score >= 3 && Math.random() < 0.45;
+      const moveAmp = moving ? Math.min(28, Math.min(baseTop - 36, maxTop - baseTop)) : 0;
+      const actualAmp = Math.max(0, moveAmp);
 
       pipes.push({
         x: width,
-        topHeight: topHeight,
-        bottomY: topHeight + pipeGap,
+        baseTop,
+        topHeight: baseTop,
+        bottomY: baseTop + pipeGap,
+        moving: actualAmp > 4,
+        moveAmp: actualAmp,
+        moveSpeed: 0.035 + Math.random() * 0.02,
+        phase: Math.random() * Math.PI * 2,
         passed: false
       });
+    }
+
+    function triggerGameOver() {
+      if (isGameOver) return;
+      isGameOver = true;
+      triggerShake(16, 8);
+      spawnParticles(bird.x, bird.y, "#ff4d6d", 22, 1.3);
+      playGameOverSound();
     }
 
     function resetGame() {
       score = 0;
       isGameOver = false;
       frameCount = 0;
+      currentPipeSpeed = basePipeSpeed;
+      shakeTime = 0;
       bird.x = 105;
       bird.y = 230;
       bird.vy = 0;
       pipes.length = 0;
+      particles.length = 0;
     }
 
     function flap() {
+      ensureAudio();
       if (isGameOver) {
         resetGame();
         return;
       }
       bird.vy = jumpVelocity;
+      spawnParticles(bird.x - 4, bird.y + bird.r * 0.6, "#50c8ff", 6, 0.7);
+      playJumpSound();
     }
 
-    // 円と長方形の当たり判定
     function circleRectColliding(cx, cy, cr, rx, ry, rw, rh) {
       const closestX = Math.max(rx, Math.min(cx, rx + rw));
       const closestY = Math.max(ry, Math.min(cy, ry + rh));
@@ -128,7 +230,6 @@
       return (dx * dx + dy * dy) < (cr * cr);
     }
 
-    // 入力受付
     window.addEventListener("keydown", (e) => {
       if (e.code === "Space" || e.key === "ArrowUp" || e.key === "w" || e.key === "W") {
         e.preventDefault();
@@ -145,7 +246,26 @@
       flap();
     }, { passive: false });
 
+    function updateParticles() {
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const pt = particles[i];
+        pt.x += pt.vx;
+        pt.y += pt.vy;
+        pt.vy += 0.14;
+        pt.life -= pt.decay;
+        if (pt.life <= 0) {
+          particles.splice(i, 1);
+        }
+      }
+    }
+
     function stepSimulation() {
+      updateParticles();
+
+      if (shakeTime > 0) {
+        shakeTime -= 1;
+      }
+
       if (isGameOver) return;
 
       frameCount += 1;
@@ -153,37 +273,43 @@
         spawnPipe();
       }
 
-      // 重力と縦移動
       bird.vy += gravity;
       bird.y += bird.vy;
 
-      // 天井・床との接触判定
       if (bird.y - bird.r < 0) {
         bird.y = bird.r;
         bird.vy = 0;
       }
       if (bird.y + bird.r >= height) {
         bird.y = height - bird.r;
-        isGameOver = true;
+        triggerGameOver();
         return;
       }
 
-      // 障害物（上下の柱）の移動・通過スコア・当たり判定
       for (let i = pipes.length - 1; i >= 0; i--) {
         const p = pipes[i];
-        p.x -= pipeSpeed;
+        p.x -= currentPipeSpeed;
+
+        if (p.moving) {
+          p.phase += p.moveSpeed;
+          p.topHeight = p.baseTop + Math.sin(p.phase) * p.moveAmp;
+          p.bottomY = p.topHeight + pipeGap;
+        }
 
         const hitTop = circleRectColliding(bird.x, bird.y, bird.r, p.x, 0, pipeWidth, p.topHeight);
         const hitBottom = circleRectColliding(bird.x, bird.y, bird.r, p.x, p.bottomY, pipeWidth, height - p.bottomY);
 
         if (hitTop || hitBottom) {
-          isGameOver = true;
+          triggerGameOver();
           return;
         }
 
         if (!p.passed && p.x + pipeWidth < bird.x) {
           p.passed = true;
           score += 1;
+          updatePipeSpeed();
+          spawnParticles(bird.x, bird.y, "#ffd23c", 8, 0.8);
+          playScoreSound();
           if (score > highScore) {
             highScore = score;
             saveHighScore(highScore);
@@ -197,23 +323,41 @@
     }
 
     function draw() {
-      ctx.fillStyle = "#14141e";
-      ctx.fillRect(0, 0, width, height);
+      ctx.save();
 
-      // 柱を描画
-      ctx.fillStyle = "#4ade80";
+      if (shakeTime > 0) {
+        const dx = (Math.random() * 2 - 1) * shakeMagnitude;
+        const dy = (Math.random() * 2 - 1) * shakeMagnitude;
+        ctx.translate(dx, dy);
+      }
+
+      ctx.fillStyle = "#14141e";
+      ctx.fillRect(-12, -12, width + 24, height + 24);
+
+      // 柱を描画（動く柱は少し明るい色で区別）
       for (const p of pipes) {
+        ctx.fillStyle = p.moving ? "#38bdf8" : "#4ade80";
         ctx.fillRect(p.x, 0, pipeWidth, p.topHeight);
         ctx.fillRect(p.x, p.bottomY, pipeWidth, height - p.bottomY);
       }
 
-      // プレイヤー（丸）を描画
+      // パーティクルを描画
+      for (const pt of particles) {
+        ctx.globalAlpha = Math.max(0, pt.life);
+        ctx.fillStyle = pt.color;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // プレイヤーを描画
       ctx.fillStyle = "#50c8ff";
       ctx.beginPath();
       ctx.arc(bird.x, bird.y, bird.r, 0, Math.PI * 2);
       ctx.fill();
 
-      // スコア＆ベスト
+      // スコア＆ベスト＆スピード表示
       ctx.textBaseline = "top";
       ctx.fillStyle = "#ffffff";
       ctx.font = "bold 28px sans-serif";
@@ -222,6 +366,12 @@
       ctx.fillStyle = "#94a3b8";
       ctx.font = "bold 14px sans-serif";
       ctx.fillText(`BEST: ${highScore}`, 12, 44);
+
+      ctx.fillStyle = "#cbd5e1";
+      ctx.font = "bold 13px sans-serif";
+      ctx.textAlign = "right";
+      ctx.fillText(`SPD x${(currentPipeSpeed / basePipeSpeed).toFixed(1)}`, width - 12, 14);
+      ctx.textAlign = "left";
 
       if (isGameOver) {
         ctx.fillStyle = "rgba(10, 10, 18, 0.78)";
@@ -245,6 +395,8 @@
         ctx.fillText("Tap to Retry", width / 2, 315);
         ctx.textAlign = "left";
       }
+
+      ctx.restore();
     }
 
     let lastTime = performance.now();
