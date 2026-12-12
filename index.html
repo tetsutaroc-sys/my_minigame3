@@ -117,7 +117,8 @@
     const gravity = 0.42;
     const jumpVelocity = -7.2;
     const pipeWidth = 54;
-    const pipeGap = 140;
+    const basePipeGap = 140;
+    const minPipeGap = 86;
     const basePipeSpeed = 2.7;
     const maxPipeSpeed = 4.6;
     const pipeSpawnInterval = 95;
@@ -139,6 +140,11 @@
 
     const pipes = [];
     const particles = [];
+
+    function getCurrentPipeGap() {
+      // スコアが上がるほど隙間が狭くなる（下限は minPipeGap）
+      return Math.max(minPipeGap, basePipeGap - score * 2.2);
+    }
 
     function spawnParticles(x, y, color, count, speedScale = 1) {
       for (let i = 0; i < count; i++) {
@@ -167,21 +173,21 @@
     }
 
     function spawnPipe() {
-      const margin = 72;
+      const gap = getCurrentPipeGap();
+      const margin = 68;
       const minTop = margin;
-      const maxTop = height - margin - pipeGap;
+      const maxTop = Math.max(minTop, height - margin - gap);
       const baseTop = Math.floor(Math.random() * (maxTop - minTop + 1)) + minTop;
 
-      // スコア3以上で一部が上下にゆらゆら動く柱になる
       const moving = score >= 3 && Math.random() < 0.45;
-      const moveAmp = moving ? Math.min(28, Math.min(baseTop - 36, maxTop - baseTop)) : 0;
+      const moveAmp = moving ? Math.min(26, Math.min(baseTop - 32, maxTop - baseTop)) : 0;
       const actualAmp = Math.max(0, moveAmp);
 
       pipes.push({
         x: width,
         baseTop,
         topHeight: baseTop,
-        bottomY: baseTop + pipeGap,
+        bottomY: baseTop + gap,
         moving: actualAmp > 4,
         moveAmp: actualAmp,
         moveSpeed: 0.035 + Math.random() * 0.02,
@@ -218,7 +224,6 @@
         return;
       }
       bird.vy = jumpVelocity;
-      spawnParticles(bird.x - 4, bird.y + bird.r * 0.6, "#50c8ff", 6, 0.7);
       playJumpSound();
     }
 
@@ -286,6 +291,8 @@
         return;
       }
 
+      const gap = getCurrentPipeGap();
+
       for (let i = pipes.length - 1; i >= 0; i--) {
         const p = pipes[i];
         p.x -= currentPipeSpeed;
@@ -293,8 +300,8 @@
         if (p.moving) {
           p.phase += p.moveSpeed;
           p.topHeight = p.baseTop + Math.sin(p.phase) * p.moveAmp;
-          p.bottomY = p.topHeight + pipeGap;
         }
+        p.bottomY = p.topHeight + gap;
 
         const hitTop = circleRectColliding(bird.x, bird.y, bird.r, p.x, 0, pipeWidth, p.topHeight);
         const hitBottom = circleRectColliding(bird.x, bird.y, bird.r, p.x, p.bottomY, pipeWidth, height - p.bottomY);
@@ -334,14 +341,12 @@
       ctx.fillStyle = "#14141e";
       ctx.fillRect(-12, -12, width + 24, height + 24);
 
-      // 柱を描画（動く柱は少し明るい色で区別）
       for (const p of pipes) {
         ctx.fillStyle = p.moving ? "#38bdf8" : "#4ade80";
         ctx.fillRect(p.x, 0, pipeWidth, p.topHeight);
         ctx.fillRect(p.x, p.bottomY, pipeWidth, height - p.bottomY);
       }
 
-      // パーティクルを描画
       for (const pt of particles) {
         ctx.globalAlpha = Math.max(0, pt.life);
         ctx.fillStyle = pt.color;
@@ -351,13 +356,11 @@
       }
       ctx.globalAlpha = 1;
 
-      // プレイヤーを描画
       ctx.fillStyle = "#50c8ff";
       ctx.beginPath();
       ctx.arc(bird.x, bird.y, bird.r, 0, Math.PI * 2);
       ctx.fill();
 
-      // スコア＆ベスト＆スピード表示
       ctx.textBaseline = "top";
       ctx.fillStyle = "#ffffff";
       ctx.font = "bold 28px sans-serif";
